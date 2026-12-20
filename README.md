@@ -1,5 +1,13 @@
 # Infinity Rumble — watchOS
 
-Companion: Crown + Haptics. Volle Arena auf iPhone / Vision Pro.
+Volle Watch-Steuerung im Rahmen der Hardware:
 
-Komfort: Docs/COMFORT.md
+- **Digital Crown** → zielen (360°)
+- **Tap** → Schuss / Schlag
+- **Long Press** → Schild-Impuls
+- **Action Button** Intent (siehe WatchAppIntents)
+- Modi: Box · Schießen · Farbe
+- Haptik-Effekte, Kübel/Siege lokal
+
+Große 3D-Welt: **Vision Pro**-Repo.  
+iPhone: volle Grafik + Shop.

@@ -4,7 +4,9 @@ import SwiftUI
 struct InfinityRumbleWatchApp: App {
     var body: some Scene {
         WindowGroup {
-            WatchRootView()
+            NavigationStack {
+                WatchRootView()
+            }
         }
     }
 }

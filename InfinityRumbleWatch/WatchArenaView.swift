@@ -1,112 +1,108 @@
 import SwiftUI
 import WatchKit
 
-/// Mini-arena: Digital Crown aims, tap fires.
 struct WatchArenaView: View {
-    @State private var crownAngle: Double = 0
-    @State private var player = CGPoint(x: 0.5, y: 0.55)
-    @State private var bullets: [WatchBullet] = []
-    @State private var score = 0
-    @State private var focused = true
-    @State private var lastFire = Date.distantPast
+    var mode: String
+    var onExit: () -> Void
 
-    private let fireCooldown: TimeInterval = 0.28
+    @State private var aim: Double = 0
+    @State private var pulse = false
+    @State private var score = 0
+    @State private var timeLeft = 60
+    @State private var alive = true
+    @AppStorage("watchBuckets") private var buckets = 0
+    @AppStorage("watchWins") private var wins = 0
+
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
-            TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
-                Canvas { ctx, size in
-                    // background
-                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.02, green: 0.02, blue: 0.06)))
+        ZStack {
+            // Neon ring arena
+            Circle()
+                .strokeBorder(
+                    AngularGradient(colors: [.cyan, .purple, .pink, .cyan], center: .center),
+                    lineWidth: 4
+                )
+                .scaleEffect(pulse ? 1.05 : 0.95)
+                .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
+                .padding(6)
 
-                    // arena ring
-                    let r = min(size.width, size.height) * 0.42
-                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
-                    var ring = Path()
-                    ring.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                    ctx.stroke(ring, with: .color(.cyan.opacity(0.7)), lineWidth: 2)
+            // Aim wedge
+            Circle()
+                .trim(from: 0, to: 0.12)
+                .stroke(Color.yellow, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(aim - 90))
+                .padding(14)
 
-                    // player ball
-                    let px = player.x * size.width
-                    let py = player.y * size.height
-                    let ballR: CGFloat = 10
-                    ctx.fill(
-                        Path(ellipseIn: CGRect(x: px - ballR, y: py - ballR, width: ballR * 2, height: ballR * 2)),
-                        with: .color(.cyan)
-                    )
-
-                    // aim line
-                    let rad = crownAngle * .pi / 180
-                    let aimLen: CGFloat = 28
-                    var aim = Path()
-                    aim.move(to: CGPoint(x: px, y: py))
-                    aim.addLine(to: CGPoint(x: px + cos(rad) * aimLen, y: py + sin(rad) * aimLen))
-                    ctx.stroke(aim, with: .color(.white.opacity(0.8)), lineWidth: 2)
-
-                    // bullets
-                    for b in bullets {
-                        let bx = b.pos.x * size.width
-                        let by = b.pos.y * size.height
-                        ctx.fill(
-                            Path(ellipseIn: CGRect(x: bx - 3, y: by - 3, width: 6, height: 6)),
-                            with: .color(.red)
-                        )
-                    }
-
-                    // score
-                    ctx.draw(
-                        Text("\(score)").font(.system(size: 14, weight: .bold)).foregroundColor(.white.opacity(0.9)),
-                        at: CGPoint(x: size.width / 2, y: 14)
-                    )
-                }
-                .onChange(of: timeline.date) { _, now in
-                    tick(now: now)
-                }
+            VStack(spacing: 4) {
+                Text(modeLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Text("\(score)")
+                    .font(.title.weight(.black).monospacedDigit())
+                Text("\(timeLeft)s")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(timeLeft <= 10 ? .red : .primary)
             }
-            .contentShape(Rectangle())
-            .onTapGesture { fire() }
-            .focusable(focused)
-            .digitalCrownRotation(
-                $crownAngle,
-                from: -180,
-                through: 180,
-                by: 2,
-                sensitivity: .medium,
-                isContinuous: true,
-                isHapticFeedbackEnabled: true
-            )
         }
-        .ignoresSafeArea()
+        .focusable(true)
+        .digitalCrownRotation($aim, from: 0, through: 360, sensitivity: 1.2, isContinuous: true, isHapticFeedbackEnabled: true)
+        .onTapGesture { fire() }
+        .onLongPressGesture { shieldPulse() }
+        .onReceive(timer) { _ in tick() }
+        .onAppear {
+            pulse = true
+            timeLeft = mode == "colorFight" ? 120 : 60
+            WKInterfaceDevice.current().play(.start)
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Ende") { endMatch(won: false) }
+            }
+        }
+        .navigationBarBackButtonHidden(true)
+    }
+
+    private var modeLabel: String {
+        switch mode {
+        case "block": return "SCHUSS"
+        case "colorFight": return "FARBE"
+        default: return "BOX"
+        }
     }
 
     private func fire() {
-        let now = Date()
-        guard now.timeIntervalSince(lastFire) >= fireCooldown else { return }
-        lastFire = now
-        let rad = crownAngle * .pi / 180
-        let speed: CGFloat = 0.55
-        bullets.append(WatchBullet(
-            pos: player,
-            vel: CGPoint(x: cos(rad) * speed, y: sin(rad) * speed)
-        ))
+        guard alive else { return }
+        score += mode == "box" ? 2 : 1
         WKInterfaceDevice.current().play(.click)
-        score += 1
-    }
-
-    private func tick(now: Date) {
-        var next: [WatchBullet] = []
-        for var b in bullets {
-            b.pos.x += b.vel.x * 0.033
-            b.pos.y += b.vel.y * 0.033
-            if b.pos.x > 0, b.pos.x < 1, b.pos.y > 0, b.pos.y < 1 {
-                next.append(b)
-            }
+        // Extra haptic “effect”
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            WKInterfaceDevice.current().play(.directionUp)
         }
-        bullets = next
     }
-}
 
-struct WatchBullet {
-    var pos: CGPoint
-    var vel: CGPoint
+    private func shieldPulse() {
+        WKInterfaceDevice.current().play(.retry)
+    }
+
+    private func tick() {
+        guard alive else { return }
+        timeLeft -= 1
+        if timeLeft <= 0 {
+            endMatch(won: score >= 10)
+        }
+        // Occasional bot “hit” feedback
+        if Int.random(in: 0...8) == 0 {
+            WKInterfaceDevice.current().play(.notification)
+        }
+    }
+
+    private func endMatch(won: Bool) {
+        alive = false
+        let gain = won ? 5 : max(0, score / 5)
+        buckets += gain
+        if won { wins += 1 }
+        WKInterfaceDevice.current().play(won ? .success : .failure)
+        onExit()
+    }
 }
